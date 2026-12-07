@@ -49,11 +49,17 @@ netexec smb 192.168.56.10 -u /tmp/users.txt -p /tmp/passwords.txt --continue-on-
 - `mjones:Welcome1!` → success
 - `svc_sql` → failed against all three guessed passwords (its real password wasn't in the list)
 
-![NetExec spray results](../screenshots/01-netexec-spray.png)
+![NetExec spray results](../screenshots/Screenshot_2026-12-07_143013.png)
 
 **Detection:** In Wazuh, filtering `agent.name: DC01` and searching `4625` over the attack window returned **10 failed-logon events**, clustered within a span of about a minute and a half, matching the multiple wrong guesses across all three accounts.
 
-![Wazuh 4625 dashboard](../screenshots/02-wazuh-4625-dashboard.png)
+![Wazuh 4625 dashboard](../screenshots/Screenshot_2026-12-07_143522.png)
+
+![Wazuh 4625 events](../screenshots/Screenshot_2026-12-07_143628.png)
+
+The two successful logins also appear clearly when filtering on `4624`:
+
+![Wazuh 4624 success events](../screenshots/Screenshot_2026-12-07_143637.png)
 
 **Takeaway:** a tight cluster of 4625 events against multiple accounts in a short window is the clearest spray signature. Two of three accounts fell to a three-password guess list, which is itself the finding: weak passwords on standard user accounts remain the easiest initial-access vector, and a basic threshold alert on 4625 volume would have caught this immediately.
 
@@ -68,13 +74,19 @@ impacket-GetUserSPNs lab.local/jsmith:Summer2026! -dc-ip 192.168.56.10 -request
 
 **Result:** a Kerberos ticket hash was successfully retrieved for `svc_sql` (SPN `MSSQLSvc/dc01.lab.local:1433`).
 
-![Impacket Kerberoasting output](../screenshots/04-impacket-kerberoast.png)
+![Impacket Kerberoasting output](../screenshots/Screenshot_2026-12-07_144140.png)
 
 **Detection:** filtering `agent.name: DC01` for event ID `4769` showed the matching service ticket request.
 
-![Wazuh 4769 event](../screenshots/05-wazuh-4769-event.png)
+![Wazuh 4769 dashboard](../screenshots/Screenshot_2026-12-07_144718.png)
 
-**Important technical detail:** the ticket's encryption type was `0x12` (**AES128**), not the `0x17` (RC4) most Kerberoasting tutorials assume. This is because modern Active Directory domains (Server 2016+) support AES by default unless an account is explicitly restricted to RC4. The attack still succeeded, Kerberoasting works against AES tickets too, but an AES-encrypted hash is dramatically more resistant to offline cracking than an RC4 one. This matters for a write-up: it shows the encryption type field isn't cosmetic, it changes the real-world risk of the finding.
+![Wazuh 4769 event list](../screenshots/Screenshot_2026-12-07_144826.png)
+
+**Important technical detail:** expanding the event showed the ticket's encryption type was `0x12` (**AES128**), not the `0x17` (RC4) most Kerberoasting tutorials assume.
+
+![Wazuh 4769 event detail - ticket encryption type 0x12](../screenshots/Screenshot_2026-12-07_145001.png)
+
+This is because modern Active Directory domains (Server 2016+) support AES by default unless an account is explicitly restricted to RC4. The attack still succeeded, Kerberoasting works against AES tickets too, but an AES-encrypted hash is dramatically more resistant to offline cracking than an RC4 one. This matters for a write-up: it shows the encryption type field isn't cosmetic, it changes the real-world risk of the finding.
 
 ## Attack 3 — BloodHound Enumeration
 
@@ -85,11 +97,13 @@ impacket-GetUserSPNs lab.local/jsmith:Summer2026! -dc-ip 192.168.56.10 -request
 bloodhound-python -u jsmith -p 'Summer2026!' -d lab.local -dc dc01.lab.local -ns 192.168.56.10 -c All
 ```
 
-![BloodHound collection run](../screenshots/07-bloodhound-run.png)
+**Result:** the collector found 1 domain, 2 computers, 7 users, 52 groups, 2 GPOs, 2 OUs, and 19 containers. One detail worth noting: the tool logged a warning that it failed to get a Kerberos TGT due to a DNS resolution issue (`dc01.lab.local:88`), and fell back to NTLM authentication. The enumeration still completed successfully despite this.
 
-**Detection attempt:** searched Wazuh for Sysmon network-connection events (`win.system.eventID: "3"`) from DC01 over the full collection window. **Result: zero matches.**
+![BloodHound collection run](../screenshots/Screenshot_2026-12-07_145358.png)
 
-![No matching Wazuh events for LDAP traffic](../screenshots/08-wazuh-ldap-no-results.png)
+**Detection attempt:** searched Wazuh for Sysmon network-connection events (`data.win.system.eventID: "3"`) from DC01 over the full collection window. **Result: zero matches.**
+
+![No matching Wazuh events for LDAP traffic](../screenshots/Screenshot_2026-12-07_162322.png)
 
 **This is a real detection gap, not a failed attack.** The SwiftOnSecurity Sysmon configuration deliberately excludes common, high-volume traffic patterns — including routine LDAP queries on port 389 — to avoid flooding the log with normal Active Directory chatter. The trade-off is that an attacker enumerating the entire domain structure via LDAP, exactly what BloodHound does, produces no network-connection telemetry under this configuration.
 
@@ -119,9 +133,9 @@ A custom Wazuh rule was written to flag the classic (RC4) Kerberoasting indicato
 </group>
 ```
 
-![Custom rule loaded in local_rules.xml](../screenshots/06-custom-rule-local-rules.png)
+![Custom rule loaded in local_rules.xml](../screenshots/Screenshot_2026-12-07_213056_1.png)
 
-The rule extends Wazuh's base Windows Security ruleset (rule 60130, which covers 4769 among other IDs) and fires specifically when the requested ticket's encryption type is RC4 (`0x17`), the highest-risk case, since those hashes are far easier to crack offline than AES ones. The rule loaded cleanly with no XML errors.
+The rule extends Wazuh's base Windows Security ruleset (rule 60130, which covers 4769 among other IDs) and fires specifically when the requested ticket's encryption type is RC4 (`0x17`), the highest-risk case, since those hashes are far easier to crack offline than AES ones. The rule loaded cleanly with no XML errors (confirmed via `ossec.log` after restarting the manager).
 
 **Note:** because this lab's domain defaults to AES128 for service tickets (see Attack 2), this rule did not fire during live testing here. It's included as a demonstration of writing targeted detection logic around a specific, high-risk variant of an attack, not as a live-fired alert in this environment. A more complete version would also flag AES-encrypted requests at a lower severity, since the request pattern itself (an unusual account requesting a service ticket) is still suspicious regardless of encryption type.
 
