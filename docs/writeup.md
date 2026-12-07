@@ -133,7 +133,7 @@ A custom Wazuh rule was written to flag the classic (RC4) Kerberoasting indicato
 </group>
 ```
 
-![Custom rule loaded in local_rules.xml](../screenshots/Screenshot_2026-12-07_213056_1.png)
+![Custom rule loaded in local_rules.xml](../screenshots/Screenshot_2026-12-07_213056.png)
 
 The rule extends Wazuh's base Windows Security ruleset (rule 60130, which covers 4769 among other IDs) and fires specifically when the requested ticket's encryption type is RC4 (`0x17`), the highest-risk case, since those hashes are far easier to crack offline than AES ones. The rule loaded cleanly with no XML errors (confirmed via `ossec.log` after restarting the manager).
 
