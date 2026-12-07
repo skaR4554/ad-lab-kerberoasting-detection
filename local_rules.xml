@@ -1,0 +1,14 @@
+<group name="local,windows,kerberos,">
+
+  <rule id="100100" level="12">
+    <if_sid>60130</if_sid>
+    <field name="win.system.eventID">^4769$</field>
+    <field name="win.eventdata.ticketEncryptionType">^0x17$</field>
+    <description>Possible Kerberoasting: RC4-encrypted service ticket requested for $(win.eventdata.serviceName)</description>
+    <mitre>
+      <id>T1558.003</id>
+    </mitre>
+    <options>no_full_log</options>
+  </rule>
+
+</group>
